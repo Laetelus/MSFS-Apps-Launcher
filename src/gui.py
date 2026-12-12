@@ -32,6 +32,7 @@ except ImportError:
     HAS_SYSTRAY = False
 
 import config
+import diag
 import exe_xml
 
 log = logging.getLogger("launcher")
@@ -55,12 +56,13 @@ else:
     UI_DIR = HERE / "ui"
 
 GUI_LOCK_FILE = HERE / ".gui_running"
-GUI_PORT = 54321  # Port used for GUI singleton detection
+GUI_PORT = config.GUI_PORT  # Port used for GUI singleton detection
 
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 SHOW_MESSAGE = b"show"
+QUIT_MESSAGE = b"quit"
 LAUNCH_APPEAR_SECONDS = 30    # after Start MSFS, give up if the sim process never appears
 WINDOW_BG = "#0a1628"          # matches --bg in ui/style.css (shown before the page paints)
 NOTIFY_DELAY_SECONDS = 5       # tray toast waits this long so it doesn't collide with other apps' toasts
@@ -82,7 +84,11 @@ def create_gui_lock_socket():
         log.info("GUI lock socket created on port %d", GUI_PORT)
         return sock
     except OSError as e:
-        log.info("GUI lock socket in use (another instance is running): %s", e)
+        if getattr(e, "winerror", None) == 10013:
+            log.error("Port %d is reserved or blocked by Windows (WinError 10013), "
+                      "not by another GUI: %s", GUI_PORT, e)
+        else:
+            log.info("GUI lock socket in use (another instance is running): %s", e)
         return None
 
 
@@ -102,7 +108,7 @@ def signal_running_instance():
         return False
 
 
-def listen_for_show(lock_socket, on_show):
+def listen_for_show(lock_socket, on_show, on_quit=None):
     """Background thread: a second launch connects and sends "show".
     (launcher.py also connects, sending nothing, just to see if we are running.)"""
     while True:
@@ -112,9 +118,14 @@ def listen_for_show(lock_socket, on_show):
             return   # socket closed: the app is exiting
         try:
             conn.settimeout(1)
-            if conn.recv(16).strip() == SHOW_MESSAGE:
+            msg = conn.recv(16).strip()
+            if msg == SHOW_MESSAGE:
                 log.info("Another launch asked to show the GUI")
                 on_show()
+            elif msg == QUIT_MESSAGE and on_quit:
+                # Lets a script restart the GUI even when it runs elevated (diagnostics)
+                log.info("Asked to quit over the lock socket")
+                on_quit()
         except OSError:
             pass
         finally:
@@ -199,6 +210,8 @@ class Api:
         self._startup_shown = threading.Event()   # the first show (after page load) is done
         self._show_requested = False   # a second launch asked to show during startup
         self._startup_lock = threading.Lock()   # guards the two fields above
+        self._diag = None          # diag.WebViewDiag: blank-window hunt (see diag.py)
+        self._lock_socket = None   # single-instance socket (closed before a self-restart)
 
     def _setting(self, key, default=None):
         """Read one GUI setting (the page and this object share the same config)."""
@@ -329,6 +342,12 @@ class Api:
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
 
+    def diag_ping(self, info):
+        """The page's watchdog report every 2 s (see diag.py)."""
+        if self._diag:
+            self._diag.page_report(info)
+        return True
+
     def get_launcher_logs(self, lines=50):
         """Recent entries from launcher.log as [{date, time, msg}], oldest first.
 
@@ -336,6 +355,8 @@ class Api:
         size or modified time changes, and only its last LOG_TAIL_BYTES are read.
         Lines without a timestamp (e.g. traceback lines) belong to the entry above.
         """
+        if self._diag:
+            self._diag.heartbeat()   # the page is alive and polling
         log_file = self._path.parent / "launcher.log"
         try:
             st = log_file.stat()
@@ -529,6 +550,8 @@ class Api:
                 self._center_window()
             log.info("GUI shown%s", " (centered)" if center else "")
             self._nudge_repaint()
+            if self._diag:
+                self._diag.check_later("show")   # did it really paint? (diag.py)
         except Exception as e:
             log.error("Error showing window: %s", e)
 
@@ -622,11 +645,24 @@ class Api:
             self._tray_icon = None
 
 
+def _stress_from_file(flag):
+    """diag_stress.txt next to apps.json holding a number N: run the stress test even when
+    exe.xml starts the GUI (no way to pass --stress there). 0 or no file: off."""
+    try:
+        return max(0, int(flag.read_text().strip() or 0))
+    except Exception:
+        return 0
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--config", help="path to apps.json")
     parser.add_argument("--sim", help="override sim executable name")
     parser.add_argument("--minimized", action="store_true", help="start hidden (tray) or minimized")
+    parser.add_argument("--stress", type=int, default=0, metavar="N",
+                        help="diagnostics: hide/show the window N times by itself (blank-window hunt)")
+    parser.add_argument("--no-gpu", action="store_true",
+                        help="diagnostics: run WebView2 without GPU acceleration")
     args = parser.parse_args()
     path = Path(args.config) if args.config else HERE / "apps.json"
 
@@ -656,6 +692,16 @@ def main():
         return
 
     api = Api(path, sim_exe=sim_exe)
+    api._lock_socket = lock_socket
+
+    # WebView2 data in a fixed folder (not a temp folder deleted on exit), so its crash
+    # dumps (webview_data/EBWebView/Crashpad/reports) survive for diagnosis.
+    webview_data = path.parent / "webview_data"
+    restart_args = ["--config", str(path)] + (["--sim", args.sim] if args.sim else [])
+    api._diag = diag.WebViewDiag(api, webview_data, UI_DIR / "index.html", restart_args)
+    if args.no_gpu:
+        os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = "--disable-gpu"
+        log.info("diag: GPU acceleration disabled for WebView2 (--no-gpu)")
     activity.addHandler(ActivityLogHandler(path.parent / "launcher.log"))
     use_own_taskbar_identity()
 
@@ -679,6 +725,8 @@ def main():
         if not page_loaded.is_set():
             log.info("Page loaded after %.1fs", time.time() - started_at)
         page_loaded.set()
+        api._diag.attach()
+        api._diag.start_watchdog()
         show_first_time()
 
     def on_load_timeout():
@@ -721,6 +769,9 @@ def main():
                 log.info("GUI started minimized to taskbar")
         except Exception as e:
             log.error("Error showing the window at startup: %s", e)
+        stress = args.stress or _stress_from_file(path.parent / "diag_stress.txt")
+        if stress:
+            api._diag.stress(stress)
 
     api._window.events.loaded += on_page_loaded
     # Fallback in case the page never reports "loaded" (it should within a second or two)
@@ -734,6 +785,7 @@ def main():
         if api._tray_icon and api._setting("minimizeButtonAction", "tray") == "tray":
             window.hide()
             api._window_visible = False
+            api._diag._check_seq += 1   # cancel a pending health check for the last show
             log.info("GUI minimized to system tray")
         # "taskbar": the window is already minimized, nothing more to do
 
@@ -764,7 +816,7 @@ def main():
 
     # A second launch of the GUI shows (and centers) this window instead of opening another
     threading.Thread(target=listen_for_show,
-                     args=(lock_socket, api._request_show),
+                     args=(lock_socket, api._request_show, api._close_app),
                      daemon=True).start()
 
     # Start MSFS monitoring (doesn't block GUI, just monitors)
@@ -773,7 +825,8 @@ def main():
     # Run the window
     # Window + taskbar icon. The packaged exe already carries it; from source, use the file.
     icon = HERE / "assets" / "launcher.ico"
-    webview.start(icon=str(icon) if not getattr(sys, "frozen", False) and icon.exists() else None)
+    webview.start(icon=str(icon) if not getattr(sys, "frozen", False) and icon.exists() else None,
+                  private_mode=False, storage_path=str(webview_data))
 
 
 if __name__ == "__main__":
