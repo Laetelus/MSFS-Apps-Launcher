@@ -5,6 +5,11 @@ import os
 import shutil
 from pathlib import Path
 
+# Local port the GUI listens on so a second launch / the launcher can find it. Kept below
+# 49152: Windows (Hyper-V, WSL, Docker) reserves ranges inside the dynamic range, and
+# binding a reserved port fails with WinError 10013 (the old 54321 was hit by this).
+GUI_PORT = 47821
+
 # Default structure with per-game profiles
 DEFAULT_PROFILE = {"apps": []}
 DEFAULT_SETTINGS = {
