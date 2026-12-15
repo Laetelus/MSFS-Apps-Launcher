@@ -8,3 +8,5 @@ __pycache__/
 !MSFSLauncher.spec
 *.json
 *.bak
+webview_data/
+diag/

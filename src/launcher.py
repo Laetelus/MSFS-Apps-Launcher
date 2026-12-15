@@ -19,6 +19,7 @@ import time
 import os
 import argparse
 from logging.handlers import RotatingFileHandler
+import config
 from session_watch import start_session_watch
 from window_ctrl import start_tray_closer, start_window_watcher
 from pathlib import Path
@@ -57,10 +58,10 @@ def is_gui_running():
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(1)
-        result = sock.connect_ex(('127.0.0.1', 54321))
+        result = sock.connect_ex(('127.0.0.1', config.GUI_PORT))
         sock.close()
         if result == 0:
-            log.info("GUI already running (detected on port 54321)")
+            log.info("GUI already running (detected on port %d)", config.GUI_PORT)
             return True
         return False
     except Exception as exc:

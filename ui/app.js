@@ -170,6 +170,22 @@ function markInvalid(card, a) {
   card.title = bad ? `Can't find this executable:\n${a.path || '(no path set)'}\nIt may have been uninstalled or moved.` : '';
 }
 
+/* ===== BLANK-WINDOW WATCHDOG (see src/diag.py) ===== */
+// Once a second, ask for one animation frame. It draws nothing (no GPU work); it only
+// proves the page's frame loop still runs. Browsers pause frames while the page is
+// hidden or covered, so Python ignores this value unless the page reports "visible".
+let lastFrameAt = Date.now();
+setInterval(() => requestAnimationFrame(() => { lastFrameAt = Date.now(); }), 1000);
+async function diagPing() {
+  try {
+    await pywebview.api.diag_ping({
+      visible: document.visibilityState === 'visible',
+      frameAgeMs: Date.now() - lastFrameAt,
+      nodes: document.body ? document.body.getElementsByTagName('*').length : 0,
+    });
+  } catch (e) { /* Python side busy or closing */ }
+}
+
 /* ===== INITIALIZATION ===== */
 // When page loads and connects to Python backend
 window.addEventListener('pywebviewready', async () => {
@@ -189,6 +205,7 @@ window.addEventListener('pywebviewready', async () => {
   // Refresh logs every 1 second
   setInterval(renderLogs, 1000);
   setInterval(refreshPathMarks, 3000);   // notice uninstalled / moved apps
+  setInterval(diagPing, 2000);           // blank-window watchdog (src/diag.py)
   window.addEventListener('focus', refreshPathMarks);
 
   render();  // Display everything
