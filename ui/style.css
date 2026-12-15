@@ -517,8 +517,22 @@ h1 {
   color: rgba(255, 138, 122, 0.95);
 }
 
-.pwarn[hidden] {
+.pwarn[hidden],
+.twarn[hidden] {
   display: none;
+}
+
+/* Caution under the Window dropdown ("Close to system tray") */
+.twarn {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 190, 92, 0.45);
+  background: rgba(255, 190, 92, 0.1);
+  font-size: 12px;
+  color: rgba(255, 208, 138, 0.95);
 }
 
 /* Small tags showing app properties (start time, window state, close on exit) */

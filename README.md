@@ -123,11 +123,17 @@ Per app:
 | `path` | required | Full path to the app's exe. |
 | `delay` | `0` | Seconds before this app launches. Counted from when the sim starts, or from when the flight is ready if `start` is `"session"`. |
 | `start` | at sim start | Set to `"session"` to wait until a flight is loaded (see below). |
-| `window` | `"minimized"` | `"minimized"` or `"maximized"`. |
+| `window` | `"minimized"` | `"minimized"`, `"normal"` or `"tray"` (see below). |
 | `closeOnExit` | `true` | Close the app when the sim exits. |
 | `enabled` | `true` | Set `false` to skip the app without deleting it. |
 | `process` | exe file name | Process name to close. Set this if the exe you launch starts a different process and quits. |
 | `args` | none | List of command-line arguments, for example `["--flag"]`. |
+
+# Closing an app to the system tray
+
+Some apps keep running in the system tray when you click their X (Navigraph Simlink, for example). For those, choose **Close to system tray** in the GUI, or set `"window": "tray"`. The launcher waits for the app's window, closes it once, and leaves it alone after that, so you can reopen it from the tray.
+
+**Check the app first:** open it and click its X. If it quits instead of staying in the tray, use `"minimized"`. If you pick `"tray"` for such an app anyway, the launcher notices that it quit, writes it to the log, and starts it again minimized.
 
 # Starting apps when a flight is loaded
 
@@ -151,7 +157,7 @@ The launcher watches the sim's camera state through SimConnect. When the camera 
 
 - **The launcher runs in the background while the sim runs.** The launcher itself has no visible window, only the apps it launches appear. MSFS starts it through `exe.xml` (`MSFSLauncher.exe --service`, or `pythonw.exe` when running from source). To monitor or stop it early, look for that process in Task Manager. It exits on its own after the sim closes and the apps are shut down.
 - **The GUI and the launcher are separate processes.** The window you configure things in (`MSFSLauncher.exe` opened normally) does not start your apps, and the launcher does not need it open. If **Launch with MSFS** is on, the launcher opens the GUI for you when the sim starts. So during a flight you may see two `MSFSLauncher.exe` entries in Task Manager: one is the launcher, the other is the GUI.
-- Window control is limited to minimized or maximized, and some apps may restore their own window after being minimized.
+- Window control is limited to minimized, normal or close to tray, and some apps may restore their own window after being minimized.
 - Session apps start once per sim run (see above).
 - The camera-state values used to detect a flight were observed on MSFS 2024 and are not all verified. If an app starts too early, check the `camera state` lines in the log.
 

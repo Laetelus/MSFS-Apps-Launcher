@@ -146,8 +146,16 @@
   </div>
   <div class="fl">
     <span class="lbl">Window</span>
-    <div class="opt">Start minimized<button class="tog" data-flag="minimized" aria-label="Start minimized" aria-pressed="false"><i></i></button></div>
-    <span class="hint">On by default. Turn off to open in a normal window.</span>
+    <select id="f-window" aria-label="Window when the app starts">
+      <option value="minimized">Start minimized</option>
+      <option value="normal">Normal window</option>
+      <option value="tray">Close to system tray</option>
+    </select>
+    <span class="hint" data-field="window-hint"></span>
+    <div class="twarn" hidden>
+      <b>Check that this app supports it</b>
+      <span>The launcher will click the app's X for you. If that quits the app instead of sending it to the tray, use Start minimized.</span>
+    </div>
   </div>
   <div class="fl">
     <label class="lbl" for="f-args">Launch arguments</label>

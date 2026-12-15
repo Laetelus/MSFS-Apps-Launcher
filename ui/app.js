@@ -537,6 +537,13 @@ function renderList() {
   $('#list').replaceChildren(cards);
 }
 
+// Window dropdown: saved value -> help text
+const WINDOW_HINTS = {
+  minimized: 'Opens minimized to the taskbar.',
+  normal: 'Opens in a normal window.',
+  tray: '',   // the warning box explains this one
+};
+
 // Render the detail panel on the right (shows/edits selected app)
 function renderDetail() {
   const prof = profile();
@@ -568,10 +575,13 @@ function renderDetail() {
   const closeOnExit = val(a, 'closeOnExit', true);
   closeToggle.classList.toggle('on', closeOnExit);
   closeToggle.setAttribute('aria-pressed', String(closeOnExit));
-  const minimizedToggle = detail.querySelector('[data-flag="minimized"]');
-  const minimized = wnd !== 'normal' && wnd !== 'maximized';
-  minimizedToggle.classList.toggle('on', minimized);
-  minimizedToggle.setAttribute('aria-pressed', String(minimized));
+  const windowMode = wnd === 'maximized' ? 'normal' : wnd in WINDOW_HINTS ? wnd : 'minimized';
+  detail.querySelector('#f-window').value = windowMode;
+  const windowHint = detail.querySelector('[data-field="window-hint"]');
+  windowHint.textContent = WINDOW_HINTS[windowMode];
+  windowHint.hidden = windowMode === 'tray';
+  detail.querySelector('.twarn').hidden = windowMode !== 'tray';
+  enhanceSelects(detail);
   detail.querySelector('#f-args').value = (a.args || []).join(' ');
   $('#det').replaceChildren(detail);
 }
@@ -634,14 +644,10 @@ document.addEventListener('click', async e => {
   
   // Toggle behavior flags
   if (t.dataset.flag) {
-    if (t.dataset.flag === 'minimized') {
-      a.window = val(a, 'window', 'minimized') === 'minimized' ? 'normal' : 'minimized';
-    } else {
-      a[t.dataset.flag] = !val(a, t.dataset.flag, true);
-    }
+    a[t.dataset.flag] = !val(a, t.dataset.flag, true);
     touch(); await render(); return;
   }
-  // Segmented control buttons (start type, window mode)
+  // Segmented control buttons (start type)
   if (t.dataset.set) {
     if (t.dataset.set === 'start') { if (t.dataset.v === 'session') a.start = 'session'; else delete a.start; }
     touch(); await render(); return;
@@ -688,6 +694,15 @@ document.addEventListener('click', async e => {
       say('Not saved: ' + r.error);
     }
   }
+});
+
+// Window dropdown in the detail panel
+document.addEventListener('change', async e => {
+  if (e.target.id !== 'f-window' || !cfg) return;
+  const a = profile()?.apps[sel];
+  if (!a) return;
+  a.window = e.target.value;
+  touch(); await render();
 });
 
 // Handle text input changes

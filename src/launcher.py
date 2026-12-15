@@ -14,12 +14,13 @@ import logging
 import socket
 import subprocess
 import sys
+import threading
 import time
 import os
 import argparse
 from logging.handlers import RotatingFileHandler
 from session_watch import start_session_watch
-from window_ctrl import start_window_watcher
+from window_ctrl import start_tray_closer, start_window_watcher
 from pathlib import Path
 
 parser = argparse.ArgumentParser()
@@ -46,6 +47,7 @@ logging.basicConfig(
                                   encoding="utf-8")],
 )
 log = logging.getLogger("launcher")
+closing = threading.Event()   # set when the sim exits, before the apps are closed
 log.info("args: %s", sys.argv)
 log.info("config path: %s", CONFIG)
 
@@ -114,6 +116,12 @@ def close_all(launched, grace=3.0):
             log.info("closed %s", name)
 
 
+def start_process(app):
+    path = Path(app["path"])
+    env = {**os.environ, "__COMPAT_LAYER": "RunAsInvoker"} if app.get("runAsInvoker", True) else None
+    subprocess.Popen([str(path), *app.get("args", [])], cwd=path.parent, env=env)
+
+
 def launch(app):
     """Start one app. Returns (name, process_name, close_on_exit) or None."""
     path = Path(app["path"])
@@ -122,9 +130,16 @@ def launch(app):
         log.info("%s already running, skipping", app["name"])
         return (app["name"], proc_name, app.get("closeOnExit", True))
     
-    env = {**os.environ, "__COMPAT_LAYER": "RunAsInvoker"} if app.get("runAsInvoker", True) else None
-    subprocess.Popen([str(path), *app.get("args", [])], cwd=path.parent, env=env)
-    start_window_watcher(app["name"], proc_name, app.get("window", "minimized"))
+    start_process(app)
+    window = app.get("window", "minimized")
+    if window == "tray":
+        def reopen():   # its X button quits it: start it again, minimized this time
+            log.info("%s: starting it again, minimized", app["name"])
+            start_process(app)
+            start_window_watcher(app["name"], proc_name, "minimized")
+        start_tray_closer(app["name"], proc_name, on_quit=reopen, stop=closing)
+    else:
+        start_window_watcher(app["name"], proc_name, window)
     log.info("launched %s", app["name"])
     return (app["name"], proc_name, app.get("closeOnExit", True))
 
@@ -237,6 +252,7 @@ def main():
     log.info("sim exited, closing apps")
     # The GUI closes itself when the sim exits if "Close with MSFS" is on (see gui.py)
     
+    closing.set()   # from here on, an app that quits must stay closed
     close_all(launched)
     
     
